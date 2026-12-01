@@ -10,6 +10,10 @@ Royal Guard's Claymore (120)
 - **Platform:** Switch emulators that load `exefs` mods
 - **File:** `subsdk6`, a Switch NSO built on the exlaunch framework
 
+## Credits
+
+Original mod: [quick durability UI](https://gamebanana.com/mods/731973) by **YUNWULIAN** on GameBanana. This build is a modified version of that mod.
+
 ## What it does
 
 When the game draws the caption for an item, the mod checks the item type. For weapons, bows and shields it reads the item's durability, turns it into text, and shows it in parentheses after the name. Other item types keep the game's own caption.
