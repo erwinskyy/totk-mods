@@ -33,6 +33,9 @@ jobs:
           echo "Project folder: $(dirname "$script")"
           mkdir -p "$BUILD_DIR"
           cp -a "$(dirname "$script")/." "$BUILD_DIR/"
+          # config.mk passes a clang-only warning flag; devkitA64's GCC refuses an unknown -Wno-error=... flag.
+          sed -i 's/ *-Wno-error=non-c-typedef-for-linkage//' "$BUILD_DIR/config.mk"
+          grep -n "CXX_FLAGS" "$BUILD_DIR/config.mk"
           ls "$BUILD_DIR"
 
       - name: Refuse to release a diagnostic build
