@@ -22,14 +22,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install devkitPro Switch toolchain
-        uses: devkitPro/pacman@v1
-        with:
-          packages: switch-dev
+        run: |
+          sudo apt-get update
+          wget https://apt.devkitpro.org/install-devkitpro-pacman
+          chmod +x install-devkitpro-pacman
+          sudo ./install-devkitpro-pacman
+          sudo dkp-pacman -Sy --noconfirm switch-dev
+          echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
 
       - name: Build
         working-directory: armor-sets
-        env:
-          DEVKITPRO: /opt/devkitpro
         run: make -j"$(nproc)"
 
       - name: Upload deploy output
