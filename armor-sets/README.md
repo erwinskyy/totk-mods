@@ -1,5 +1,13 @@
 # Armor Sets for TotK 1.2.1 and 1.4.3
 
+## Temporary repository
+
+This is a temporary repository. Its only purpose is to update the Armor Sets mod to work with Tears of the Kingdom version 1.2.1.
+
+All credit for the mod goes to its author, [TakeyaSaito](https://www.nexusmods.com/legendofzeldatearsofthekingdom/users/2686257). The original mod is on [Nexus Mods](https://www.nexusmods.com/legendofzeldatearsofthekingdom/mods/206). Please download and endorse it there.
+
+## About this build
+
 One build for both game versions. At start-up the mod looks at the instruction held at each of its 17 patch sites and picks the address table (`V143` or `V121` in `source/program/main.cpp`) that matches. If neither matches, it installs nothing and writes why to the log.
 
 ## Controls
