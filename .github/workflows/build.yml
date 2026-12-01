@@ -1,42 +1,76 @@
+# Builds the Armor Sets plugin (subsdk9) with devkitPro.
+#   - every push and pull request: build, keep subsdk9 as a downloadable artifact
+#   - a tag like v1.0.0:           build, then publish a GitHub release with a ready-to-extract zip
 name: Build
 
 on:
   push:
-    paths:
-      - "armor-sets/**"
-      - ".github/workflows/build.yml"
+    branches: [main]
+    tags: ["v*"]
   pull_request:
-    paths:
-      - "armor-sets/**"
-      - ".github/workflows/build.yml"
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    env:
+      DEVKITPRO: /opt/devkitpro
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install devkitPro Switch toolchain
+      - name: Refuse to release a diagnostic build
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
-          sudo apt-get update
-          wget https://apt.devkitpro.org/install-devkitpro-pacman
-          chmod +x install-devkitpro-pacman
-          sudo ./install-devkitpro-pacman
-          sudo dkp-pacman -Sy --noconfirm switch-dev
-          echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
+          if grep -qE '^#define ARMOR_DEBUG 1' source/program/main.cpp; then
+            echo "::error::ARMOR_DEBUG is 1 in source/program/main.cpp. Set it to 0 before tagging a release."
+            exit 1
+          fi
+
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3 zip
+          dkp-pacman -S --needed --noconfirm switch-dev
 
       - name: Build
-        working-directory: armor-sets
-        run: make -j"$(nproc)"
+        run: bash ./exlaunch.sh build
 
-      - name: Upload deploy output
-        uses: actions/upload-artifact@v4
+      - name: Check the output
+        run: |
+          test -s deploy/subsdk9
+          ls -l deploy
+
+      - name: Package
+        run: |
+          # Layout for a mods folder: ArmorSets/exefs/subsdk9 (no main.npdm: it is not the game's own)
+          mkdir -p package/ArmorSets/exefs
+          cp deploy/subsdk9 package/ArmorSets/exefs/subsdk9
+          cp README.md package/ArmorSets/README.md
+          cd package
+          zip -r ../ArmorSets.zip ArmorSets
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: deploy
-          path: armor-sets/deploy/
+          name: ArmorSets
+          path: ArmorSets.zip
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ArmorSets
+
+      - name: Name the zip after the tag
+        run: mv ArmorSets.zip "ArmorSets-${GITHUB_REF_NAME}.zip"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: ArmorSets-${{ github.ref_name }}.zip
+          generate_release_notes: true
