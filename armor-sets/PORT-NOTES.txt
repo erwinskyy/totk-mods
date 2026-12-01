@@ -1,0 +1,35 @@
+Armor Sets for TotK 1.2.1 and 1.4.3 (one build for both)
+========================================================
+
+At start-up the mod looks at the instruction held at each of its 17 patch sites and picks the
+address table (V143 or V121 in source/program/main.cpp) that matches. If neither matches it
+installs nothing and writes why to the log.
+
+Controls
+With a weapon, shield or bow strip open, the R button (right bumper / R1) switches to the sets and
+back. The right stick is left to the game and to other mods. X and Y are still taken while the sets show.
+
+Build (Windows)
+1. Install devkitPro (https://devkitpro.org/wiki/Getting_Started). In its MSYS2 shell run:
+     pacman -S switch-dev python
+2. Put this folder where no folder name has a space, for example C:\dev\ArmorSets
+3. Open "MSYS2 MSYS" from the devkitPro folder in the Start menu, then:
+     cd /c/dev/ArmorSets
+     export DEVKITPRO=/opt/devkitpro
+     ./exlaunch.sh build
+4. The result is deploy/subsdk9
+
+Install in Ryubing
+Copy ONLY deploy/subsdk9 to:
+  <Ryubing data folder>/mods/contents/0100f2c0115b6000/ArmorSets/exefs/subsdk9
+Do not copy main.npdm and do not use deploy-ryu.
+
+Adding another game version
+Fill in one more Addrs table (see V121) and add it to kVersions. Each address needs the
+matching main binary to find.
+
+DIAGNOSTIC BUILD
+This build writes debug.txt (ARMOR_DEBUG is 1 near the top of source/program/main.cpp; set it to 0
+for a normal build). It records which hooks run, the pad style the game reads, the R button's state,
+and whether the game's weapon/shield/bow strip counts as open. The file is in the sdcard folder of
+the game's profile: ...\sdcard\config\totk-armor-sets\debug.txt (search for debug.txt if unsure).

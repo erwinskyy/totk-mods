@@ -1,0 +1,13 @@
+.vscode/*
+build/*
+out/*
+deploy/*
+
+*.elf
+*.nso
+*.npdmbuild/
+deploy/
+*.elf
+*.nso
+*.npdm
+*.lst
