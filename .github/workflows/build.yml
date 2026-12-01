@@ -16,11 +16,28 @@ jobs:
     container: devkitpro/devkita64:latest
     env:
       DEVKITPRO: /opt/devkitpro
+      BUILD_DIR: /tmp/ArmorSets
     steps:
       - uses: actions/checkout@v4
 
+      # The project may sit in a subfolder of the repo. Find it, and copy it to a path without spaces
+      # (make breaks on spaces in the folder name).
+      - name: Locate the project
+        run: |
+          script=$(find . -maxdepth 4 -name exlaunch.sh -not -path './.git/*' | head -n 1)
+          if [ -z "$script" ]; then
+            echo "::error::exlaunch.sh not found in the repository. Files present:"
+            find . -maxdepth 3 -not -path './.git/*' | head -n 100
+            exit 1
+          fi
+          echo "Project folder: $(dirname "$script")"
+          mkdir -p "$BUILD_DIR"
+          cp -a "$(dirname "$script")/." "$BUILD_DIR/"
+          ls "$BUILD_DIR"
+
       - name: Refuse to release a diagnostic build
         if: startsWith(github.ref, 'refs/tags/')
+        working-directory: ${{ env.BUILD_DIR }}
         run: |
           if grep -qE '^#define ARMOR_DEBUG 1' source/program/main.cpp; then
             echo "::error::ARMOR_DEBUG is 1 in source/program/main.cpp. Set it to 0 before tagging a release."
@@ -34,21 +51,24 @@ jobs:
           dkp-pacman -S --needed --noconfirm switch-dev
 
       - name: Build
+        working-directory: ${{ env.BUILD_DIR }}
         run: bash ./exlaunch.sh build
 
       - name: Check the output
+        working-directory: ${{ env.BUILD_DIR }}
         run: |
           test -s deploy/subsdk9
           ls -l deploy
 
       - name: Package
+        working-directory: ${{ env.BUILD_DIR }}
         run: |
           # Layout for a mods folder: ArmorSets/exefs/subsdk9 (no main.npdm: it is not the game's own)
           mkdir -p package/ArmorSets/exefs
           cp deploy/subsdk9 package/ArmorSets/exefs/subsdk9
           cp README.md package/ArmorSets/README.md
           cd package
-          zip -r ../ArmorSets.zip ArmorSets
+          zip -r "$GITHUB_WORKSPACE/ArmorSets.zip" ArmorSets
 
       - uses: actions/upload-artifact@v4
         with:
