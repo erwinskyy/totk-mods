@@ -1,0 +1,40 @@
+name: Build
+
+on:
+  push:
+    paths:
+      - "armor-sets/**"
+      - ".github/workflows/build.yml"
+  pull_request:
+    paths:
+      - "armor-sets/**"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install devkitPro Switch toolchain
+        uses: devkitPro/pacman@v1
+        with:
+          packages: switch-dev
+
+      - name: Build
+        working-directory: armor-sets
+        env:
+          DEVKITPRO: /opt/devkitpro
+        run: make -j"$(nproc)"
+
+      - name: Upload deploy output
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy
+          path: armor-sets/deploy/
+          if-no-files-found: error
