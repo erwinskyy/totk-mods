@@ -20,7 +20,7 @@
 //   0x20c716c  inline: the strip's tile filler after it read the strip type (w23, x22 the screen)
 //   0x20c71c4  bl 0x2094520 (shield tile) -> strip_tile: a set as the game's armour tile
 //   0x2183714  bl 0x21287d8 (tile count) / 0x2183774 bl 0x212882c (first cursor) in the strip filler
-//   0x2125db8  inline: the name under the strip, before its bl 0xba1730
+//   0x2125db4  inline: the name under the strip, on the `mov x4, xzr` before its bl 0xba1730
 //   0x21829d4  bl 0x2128848 (the strip's per-frame cursor read; shows the Drop hint) -> strip_hint
 //   0x2183358  bl 0x21266a0 (strip closes: apply the selection) -> strip_apply
 //   0x47afa4.. bl to nn::hid::GetNpadStates (5 styles) in the game's pad reader -> R and X/Y taken while a
@@ -62,30 +62,47 @@ struct Addrs {
     // game functions
     uintptr_t f_read, f_worn, f_elem, f_str, f_write, f_equip, f_pane, f_reopen, f_setrow, f_setrow2, f_pattern, f_win_a,
               f_cursor, f_cmd, f_tile, f_itemtile, f_count, f_firstcur, f_hint, f_apply;
+    // Sites outside the strip's tile filler (a table with 0 here would still use strip_type and strip_tile inside it).
+    // The tile filler is hooked at its entry by Material Columns, and the Recomp then never runs patches inside it.
+    uintptr_t screen_site;        // inline, on the `ldr w20, [xN, #0x8c]` (the strip's cursor) in the strip screen's per-frame update (x19 the screen)
+    uint32_t screen_expect;       // the instruction that site holds
+    uint32_t tile_entry_expect;   // the first instruction of f_tile (hooked at its entry instead of at the call)
+    // Optional: where the caption code ends. A tile beyond the strip's real items jumps past the name call to here, so the
+    // caption would keep the previous tile's name; the hook here sets the name itself.
+    uintptr_t label_tail;         // inline, on the `ldur x8, [x29, #-0x20]` after the name call (x19 the strip)
+    uint32_t label_tail_expect;
+    uintptr_t f_name, label_id;   // the name call (x0 the strip's pane, x1 the id, x2 the text, w3 1, x4 0) and its id string
 };
 
+// In both versions strip_label sits on the `mov x4, xzr` right before the name call (1.4.3 main+0x2125db4, 1.2.1 main+0x1acd470),
+// not on the bl itself: Quick Weapon Durability owns that bl, and the Recomp allows one patch per site. The hook only changes
+// x2 and a stack slot, so it does the same work from one instruction earlier.
 static const Addrs V143 = {
     "1.4.3",
-    0xb9e5fc, 0x21786d0, 0x2178708, 0x2178c58, 0x2179c28, 0x20c716c, 0x20c71c4, 0x2183714, 0x2183774, 0x2125db8, 0x21829d4, 0x2183358,
+    0xb9e5fc, 0x21786d0, 0x2178708, 0x2178c58, 0x2179c28, 0x20c716c, 0x20c71c4, 0x2183714, 0x2183774, 0x2125db4, 0x21829d4, 0x2183358,
     {0x47afa4, 0x47b0a8, 0x47b0c0, 0x47b0d8, 0x47b0f0},
     {0x2bb7e90, 0x2bb7e80, 0x2bb7ea0, 0x2bb7eb0, 0x2bb7ec0},
-    {0xaa1303e0, 0x97fe6c29, 0xf940fa80, 0xf940fa80, 0x97ffe83c, 0x71000eff, 0x97ff34d7, 0x97fe9431, 0x97fe942e, 0x97a9ee5e,
+    {0xaa1303e0, 0x97fe6c29, 0xf940fa80, 0xf940fa80, 0x97ffe83c, 0x71000eff, 0x97ff34d7, 0x97fe9431, 0x97fe942e, 0xaa1f03e4,
      0x97fe979d, 0x97fe8cd2, 0x949cf3bb, 0x949cf376, 0x949cf378, 0x949cf376, 0x949cf374},
     0x3a81678, 0x395dff0,
     0x16fac0, 0x19f9d4, 0x282ed8, 0x6e8e88, 0x16fdcc, 0xc4a5f4, 0x406760, 0x21828c8, 0x2113788, 0x2113874, 0x2113774, 0xd3b420,
     0x21139b4, 0x2173d18, 0x2094520, 0x2094b08, 0x21287d8, 0x212882c, 0x2128848, 0x21266a0,
+    0x21829cc, 0xb9408eb4, 0xd10483ff,
+    0x2125dbc, 0xf85e03a8, 0xba1730, 0x2cb3214,
 };
 
 static const Addrs V121 = {
     "1.2.1",
-    0x2a27f44, 0x1b16a84, 0x1b16ac0, 0x1b1701c, 0x1b17ef0, 0x1a7f0f4, 0x1a7f14c, 0x1b20170, 0x1b201d0, 0x1acd474, 0x1b1f918, 0x19ad3d4,
+    0x2a27f44, 0x1b16a84, 0x1b16ac0, 0x1b1701c, 0x1b17ef0, 0x1a7f0f4, 0x1a7f14c, 0x1b20170, 0x1b201d0, 0x1acd470, 0x1b1f918, 0x19ad3d4,
     {0x2a26898, 0x2a26a58, 0x2a26a70, 0x2a26a88, 0x2a26aa0},
     {0x2b180a0, 0x2b18100, 0x2b18110, 0x2b18120, 0x2b18130},
-    {0xaa1303e0, 0x940004b8, 0xf940fa80, 0xf940fa80, 0x97ffe94b, 0x71000eff, 0x97ff6c06, 0x97febe90, 0x97febe8d, 0x97c2114f,
+    {0xaa1303e0, 0x940004b8, 0xf940fa80, 0xf940fa80, 0x97ffe94b, 0x71000eff, 0x97ff6c06, 0x97febe90, 0x97febe8d, 0xaa1f03e4,
      0x9400014d, 0x94048221, 0x9403c602, 0x9403c5aa, 0x9403c5a8, 0x9403c5a6, 0x9403c5a4},
     0x46cbc98, 0x462e3d8,
     0x80e6c4, 0x882864, 0x942fe8, 0xd44600, 0x80eb0c, 0x117e3dc, 0x7012ec, 0x19caf08, 0x1abd660, 0x1b17d78, 0x1b17d64, 0xd25064,
     0x1abd7f4, 0x1b1241c, 0x1a5a164, 0x1a5a784, 0x1acfbb0, 0x1acfc04, 0x1b1fe4c, 0x1acdc58,
+    0x1b1f914, 0xb9408c14, 0xd10483ff,
+    0x1acd478, 0xf85e03a8, 0xb519b0, 0x37935f9,
 };
 
 static const Addrs *const kVersions[] = {&V143, &V121};
@@ -197,7 +214,7 @@ static uint64_t msg_make(uint16_t *buf, size_t cap, Msg *m, const char *utf8) {
 
 // ---------------------------------------------------------------------------------------------------------------- state
 #ifndef ARMOR_DEBUG
-#define ARMOR_DEBUG 1   // diagnostic build: writes debug.txt next to the sets file; set to 0 for the normal build
+#define ARMOR_DEBUG 0   // 1 = diagnostic build: logs hook and pad events and writes debug.txt next to the sets file
 #endif
 static void dbg(const char *f, ...);
 static void hit(int id, const char *name);
@@ -218,6 +235,15 @@ static int strip_n, strip_slot[SLOTS], strip_item[SLOTS];
 static std::atomic<uint64_t> clamp_win;        // a window that changed size: its clamp runs again
 static std::atomic<int> clamp_frames;
 static int pick_page;                          // the picker's page, 0..2
+
+// Versions that keep their patches out of the tile filler (see StripScreenHook) set the strip screen's type to 1 while the sets
+// show, so the filler takes the shield path; the real type waits here and goes back when sets mode ends.
+static std::atomic<int> type_saved{-1};   // the strip's real type while sets mode has it at 1
+static void type_restore() {
+    int t = type_saved.exchange(-1);
+    uint64_t scr = strip_screen.load();
+    if (t >= 0 && scr) M<uint32_t>(scr + 0x1b8) = static_cast<uint32_t>(t);
+}
 
 // ---------------------------------------------------------------------------------------------------------------- pads
 // nn::hid's Npad states: the same layout for every style.
@@ -527,8 +553,16 @@ static void strip_switch(const Ctx *x, uint64_t scr, bool to_sets) {
         if (!strip_n) return;
         hints_find(scr);
     }
+    // The reopen writes its type argument into the screen and sets the strip up for that type (what it counts, how its tiles
+    // draw), so it runs with the real type; the type is turned to 1 only once it has returned. Turning it back goes first.
+    if (A->screen_site && !to_sets) type_restore();
     strip_sets.store(to_sets);
-    call(A->f_reopen, scr, LD32(scr + 0x1b8));   // the strip opens again with the new tiles
+    uint32_t type = LD32(scr + 0x1b8);
+    call(A->f_reopen, scr, type);   // the strip opens again with the new tiles
+    if (A->screen_site && to_sets) {
+        type_saved.store(static_cast<int>(type));
+        M<uint32_t>(scr + 0x1b8) = 1;   // from here the tile filler takes the shield path, as the old strip_type hook forced
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- hooks
@@ -546,6 +580,8 @@ HOOK_DEFINE_INLINE(FrameHook) {
         if (scr) {
             open = M<uint8_t>(scr + 0x16e) == 2 && LD32(scr + 0x1b8) <= 2;
             if (M<uint8_t>(scr + 0x1d8)) strip_sets.store(0);   // closed: the next one opens normally
+            if (!strip_sets.load()) type_restore();
+            else if (A->screen_site && type_saved.load() >= 0) M<uint32_t>(scr + 0x1b8) = 1;   // nothing but the reopen changes it
         }
         if (ARMOR_DEBUG) {
             static int last_open = -1;
@@ -684,9 +720,39 @@ static void strip_tile(uint64_t a0, uint64_t a1, int32_t i, uint64_t a3) {
     call(A->f_itemtile, a0, a1, static_cast<uint32_t>(item), a3);
 }
 
+// Both versions keep their patches out of the tile filler: they leave screen_site set, and do not patch inside the tile filler at all, since Material Columns hooks its entry.
+// The screen comes from the strip screen's per-frame update instead, the shield tile function is hooked at its entry, and
+// sets mode makes the filler take the shield path by setting the screen's type to 1 for as long as the sets show.
+HOOK_DEFINE_INLINE(StripScreenHook) {   // x19 the strip screen; runs each frame a strip is open
+    static void Callback(exl::hook::InlineCtx *ctx) {
+        hit(5, "strip_screen (strip screen seen)");
+        strip_screen.store(ctx->X[19]);
+    }
+};
+
+HOOK_DEFINE_TRAMPOLINE(StripTileEntryHook) {   // entry of the shield tile function (same arguments as strip_tile)
+    static uint64_t Callback(uint64_t a0, uint64_t a1, int32_t i, uint64_t a3) {
+        if (!strip_sets.load() || !strip_open.load()) return Orig(a0, a1, i, a3);
+        hit(6, "strip_tile (entry)");
+        int item = i >= 0 && i < strip_n ? strip_item[i] : -1;
+        M<uint8_t>(a3) = 0;
+        return call(A->f_itemtile, a0, a1, static_cast<uint32_t>(item), a3);
+    }
+};
+
 static void strip_count(uint64_t a0, uint32_t n) {
     hit(7, "strip_count");
+#if ARMOR_DEBUG
+    {   // the strip's list: its capacity (+0x68) decides whether a count above it is taken (+0x88 is the count it keeps)
+        uint64_t list = LD64(a0 + 0x50);
+        dbg("strip count: game %u, sets %d (%d on), list capacity %u, kept %u", n, strip_sets.load() ? 1 : 0, strip_n, LD32(list + 0x68),
+            LD32(list + 0x88));
+    }
+#endif
     call(A->f_count, a0, strip_sets.load() ? static_cast<uint32_t>(strip_n + 1) : n);
+#if ARMOR_DEBUG
+    dbg("strip count after: list capacity %u, kept %u", LD32(LD64(a0 + 0x50) + 0x68), LD32(LD64(a0 + 0x50) + 0x88));
+#endif
 }
 static void strip_cursor(uint64_t a0, uint32_t t) { hit(8, "strip_cursor"); call(A->f_firstcur, a0, strip_sets.load() ? 1u : t); }
 
@@ -699,16 +765,18 @@ static uint64_t strip_hint(uint64_t strip) { hit(9, "strip_hint"); return strip_
 static void strip_apply(uint64_t strip, uint32_t flag) {
     hit(10, "strip_apply");
     if (!strip_sets.exchange(0)) {
+        type_restore();
         call(A->f_apply, strip, flag);
         return;
     }
+    type_restore();
     uint32_t tile = LD32(LD64(strip + 0x50) + 0x8c);
     if (tile >= 1 && static_cast<int>(tile) <= strip_n) strip_equip.store(strip_slot[tile - 1]);
 }
 
 static uint16_t label_text[64];
 static Msg label_msg;
-HOOK_DEFINE_INLINE(StripLabelHook) {   // main+0x2125db8, before `bl 0xba1730` (x19 the strip, x2 the name)
+HOOK_DEFINE_INLINE(StripLabelHook) {   // on the `mov x4, xzr` before the name call (x19 the strip, x2 the name)
     static void Callback(exl::hook::InlineCtx *ctx) {
         hit(11, "strip_label");
         uint64_t scr = strip_screen.load();
@@ -722,6 +790,22 @@ HOOK_DEFINE_INLINE(StripLabelHook) {   // main+0x2125db8, before `bl 0xba1730` (
             fmt(t, sizeof t, text()->strip_fmt, strip_slot[tile - 1] + 1);
             ctx->X[2] = msg_make(label_text, 64, &label_msg, t);
         }
+    }
+};
+
+HOOK_DEFINE_INLINE(StripLabelTailHook) {   // after the name call; x19 the strip. Tiles past the real items skip the call.
+    static void Callback(exl::hook::InlineCtx *ctx) {
+        hit(12, "strip_label (tail)");
+        uint64_t scr = strip_screen.load();
+        if (!strip_sets.load() || !scr || ctx->X[19] != LD64(scr + 0x1a8)) return;
+        int tile = static_cast<int32_t>(LD32(LD64(ctx->X[19] + 0x50) + 0x8c));
+        if (tile < 1 || tile > strip_n) return;
+        static const char none[1] = {0};
+        M<uint64_t>(ctx->X[29] - 0x20) = reinterpret_cast<uint64_t>(none);
+        char t[64];
+        fmt(t, sizeof t, text()->strip_fmt, strip_slot[tile - 1] + 1);
+        uint64_t msg = msg_make(label_text, 64, &label_msg, t);
+        call(A->f_name, LD64(ctx->X[19] + 0x20), G(A->label_id), msg, 1u, 0ull);
     }
 };
 
@@ -739,6 +823,20 @@ static void table_sites(const Addrs &t, uintptr_t (&o)[17]) {
     for (int i = 0; i < 5; i++) o[12 + i] = t.pad_call[i];
 }
 
+static bool site_ok(const Addrs &t, int i, uintptr_t off) {
+    return M<uint32_t>(G(off)) == t.expect[i];
+}
+
+static bool extra_ok(const Addrs &t) {
+    if (!t.screen_site) return true;
+    return M<uint32_t>(G(t.screen_site)) == t.screen_expect && M<uint32_t>(G(t.f_tile)) == t.tile_entry_expect &&
+           (!t.label_tail || M<uint32_t>(G(t.label_tail)) == t.label_tail_expect);
+}
+
+static const char *const site_name[17] = {"loop", "rows_frame", "rows", "rows_tail", "cmd", "strip_type", "strip_tile",
+    "strip_count", "strip_cursor", "strip_label", "strip_hint", "strip_apply",
+    "pad FullKey", "pad JoyDual", "pad JoyLeft", "pad JoyRight", "pad Handheld"};
+
 // Picks the version whose patch sites all hold the instructions that version has. Nothing matching means another game
 // version or another mod patching the same spot: the mod then installs nothing instead of crashing the game.
 static const Addrs *detect() {
@@ -746,16 +844,23 @@ static const Addrs *detect() {
         uintptr_t o[17];
         table_sites(*t, o);
         bool ok = true;
-        for (int i = 0; i < 17 && ok; i++) ok = M<uint32_t>(G(o[i])) == t->expect[i];
-        if (ok) return t;
+        for (int i = 0; i < 17 && ok; i++) ok = site_ok(*t, i, o[i]);
+        if (ok && extra_ok(*t)) return t;
     }
-    // log the first mismatch against each table, to tell which sites differ
+    // log the mismatches against each table, to tell which sites differ
     for (const Addrs *t : kVersions) {
         uintptr_t o[17];
         table_sites(*t, o);
         int bad = 0;
-        for (int i = 0; i < 17; i++) bad += M<uint32_t>(G(o[i])) != t->expect[i];
+        for (int i = 0; i < 17; i++) bad += !site_ok(*t, i, o[i]);
+        bad += !extra_ok(*t);
         log("not TotK %s: %d of 17 patch sites differ", t->name, bad);
+        if (bad > 3) continue;   // a table that is clearly the wrong version stays quiet
+        for (int i = 0; i < 17; i++) {
+            if (!site_ok(*t, i, o[i]))
+                log("  %s at main+%x: expected %x, found %x", site_name[i], static_cast<unsigned>(o[i]), t->expect[i],
+                    M<uint32_t>(G(o[i])));
+        }
     }
     log("no supported game version found; nothing installed");
     return nullptr;
@@ -772,8 +877,14 @@ extern "C" void exl_main(void *, void *) {
     RowsHook::InstallAtOffset(A->rows);
     RowsTailHook::InstallAtOffset(A->rows_tail);
     bl_to(A->cmd, reinterpret_cast<void *>(cmd_handler));
-    StripTypeHook::InstallAtOffset(A->strip_type);
-    bl_to(A->strip_tile, reinterpret_cast<void *>(strip_tile));
+    if (A->label_tail) StripLabelTailHook::InstallAtOffset(A->label_tail);
+    if (A->screen_site) {
+        StripScreenHook::InstallAtOffset(A->screen_site);
+        StripTileEntryHook::InstallAtOffset(A->f_tile);
+    } else {
+        StripTypeHook::InstallAtOffset(A->strip_type);
+        bl_to(A->strip_tile, reinterpret_cast<void *>(strip_tile));
+    }
     bl_to(A->strip_count, reinterpret_cast<void *>(strip_count));
     bl_to(A->strip_cursor, reinterpret_cast<void *>(strip_cursor));
     StripLabelHook::InstallAtOffset(A->strip_label);
