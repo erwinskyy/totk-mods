@@ -1,8 +1,8 @@
 // Armor sets for TotK 1.4.3 and 1.2.1, as an exlaunch plugin (exefs/subsdk9).
 //
 // In the inventory an armour piece's item window gets "Register to armor set", which turns the same window into a
-// paged set picker (Set 1-3 / More sets..., three pages for nine sets); the piece is saved to the chosen set under its
-// part (head, upper or lower). "Clear all armor sets" empties all nine after asking in the same window. While the
+// paged set picker (Set 1-3 / More sets..., six pages for eighteen sets); the piece is saved to the chosen set under its
+// part (head, upper or lower). "Clear all armor sets" empties all eighteen after asking in the same window. While the
 // weapon, shield or bow shortcut strip is held open, the R button shows the sets instead (one tile per registered
 // set, pictured by its first piece) and pressing it again goes back; releasing on a set puts the whole set on and leaves the
 // weapon, shield or bow as it was. Sets are stored by item name in sd:/config/totk-armor-sets/sets.txt, since the
@@ -23,6 +23,8 @@
 //   0x2125db4  inline: the name under the strip, on the `mov x4, xzr` before its bl 0xba1730
 //   0x21829d4  bl 0x2128848 (the strip's per-frame cursor read; shows the Drop hint) -> strip_hint
 //   0x2183358  bl 0x21266a0 (strip closes: apply the selection) -> strip_apply
+//   0x2113530  inline: the item window's B path (x19 the window), which clicks the visible row whose command is 0
+//              (Cancel); the picker has none, so its More row gets command 0 for that click
 //   0x47afa4.. bl to nn::hid::GetNpadStates (5 styles) in the game's pad reader -> R and X/Y taken while a
 //              strip is open
 #include "lib.hpp"
@@ -72,6 +74,8 @@ struct Addrs {
     uintptr_t label_tail;         // inline, on the `ldur x8, [x29, #-0x20]` after the name call (x19 the strip)
     uint32_t label_tail_expect;
     uintptr_t f_name, label_id;   // the name call (x0 the strip's pane, x1 the id, x2 the text, w3 1, x4 0) and its id string
+    uintptr_t cancel_site;        // inline, the item window's B path (x19 the window)
+    uint32_t cancel_expect;
 };
 
 // In both versions strip_label sits on the `mov x4, xzr` right before the name call (1.4.3 main+0x2125db4, 1.2.1 main+0x1acd470),
@@ -89,6 +93,7 @@ static const Addrs V143 = {
     0x21139b4, 0x2173d18, 0x2094520, 0x2094b08, 0x21287d8, 0x212882c, 0x2128848, 0x21266a0,
     0x21829cc, 0xb9408eb4, 0xd10483ff,
     0x2125dbc, 0xf85e03a8, 0xba1730, 0x2cb3214,
+    0x2113530, 0xf9401a68,
 };
 
 static const Addrs V121 = {
@@ -103,6 +108,7 @@ static const Addrs V121 = {
     0x1abd7f4, 0x1b1241c, 0x1a5a164, 0x1a5a784, 0x1acfbb0, 0x1acfc04, 0x1b1fe4c, 0x1acdc58,
     0x1b1f914, 0xb9408c14, 0xd10483ff,
     0x1acd478, 0xf85e03a8, 0xb519b0, 0x37935f9,
+    0x1abd4c8, 0xf9401a68,
 };
 
 static const Addrs *const kVersions[] = {&V143, &V121};
@@ -214,12 +220,13 @@ static uint64_t msg_make(uint16_t *buf, size_t cap, Msg *m, const char *utf8) {
 
 // ---------------------------------------------------------------------------------------------------------------- state
 #ifndef ARMOR_DEBUG
-#define ARMOR_DEBUG 0   // 1 = diagnostic build: logs hook and pad events and writes debug.txt next to the sets file
+#define ARMOR_DEBUG 1   // 1 = diagnostic build: logs hook and pad events and writes debug.txt next to the sets file
 #endif
 static void dbg(const char *f, ...);
 static void hit(int id, const char *name);
-constexpr int NAME_LEN = 64, LIST_LEN = 150, WAIT_FRAMES = 60, SLOTS = 9, PAGE = 3;
-constexpr uint32_t CMD_REGISTER = 0x40, CMD_SLOT = 0x41, CMD_MORE = 0x4f, CMD_CLEAR = 0x50, CMD_CLEAR_YES = 0x51;
+constexpr int NAME_LEN = 64, LIST_LEN = 150, WAIT_FRAMES = 60, SLOTS = 18, PAGE = 3;
+constexpr uint32_t CMD_REGISTER = 0x40, CMD_SLOT = 0x41, CMD_MORE = 0x60, CMD_CLEAR = 0x61, CMD_CLEAR_YES = 0x62;
+static_assert(CMD_SLOT + SLOTS <= CMD_MORE, "slot commands run into More");
 static const uint32_t part_hash[3] = {0x05777012, 0xedb97ebf, 0xeecbbe92};   // head, upper, lower
 
 static std::atomic<uint64_t> seen_ms;          // the last frame hook
@@ -234,7 +241,8 @@ static std::atomic<int> strip_equip{-1};       // set picked on release, for the
 static int strip_n, strip_slot[SLOTS], strip_item[SLOTS];
 static std::atomic<uint64_t> clamp_win;        // a window that changed size: its clamp runs again
 static std::atomic<int> clamp_frames;
-static int pick_page;                          // the picker's page, 0..2
+static int pick_page;                          // the picker's page, 0..SLOTS/PAGE-1
+static std::atomic<uint64_t> picker_win;       // the item window while it shows the picker
 
 // Versions that keep their patches out of the tile filler (see StripScreenHook) set the strip screen's type to 1 while the sets
 // show, so the filler takes the shield path; the real type waits here and goes back when sets mode ends.
@@ -550,6 +558,10 @@ static void strip_switch(const Ctx *x, uint64_t scr, bool to_sets) {
                 if (sets[d][s][0]) item = item_find(x, sets[d][s]);
             if (item >= 0) strip_slot[strip_n] = d, strip_item[strip_n] = item, strip_n++;
         }
+        // The strip's list keeps its old tile count when asked for more than it holds ([list+0x68]); tile 0 is the
+        // empty one.
+        int cap = static_cast<int>(LD32(LD64(LD64(scr + 0x1a8) + 0x50) + 0x68)) - 1;
+        if (strip_n > cap) log("the strip holds %d sets; %d registered", cap, strip_n), strip_n = cap > 0 ? cap : 0;
         if (!strip_n) return;
         hints_find(scr);
     }
@@ -654,6 +666,7 @@ HOOK_DEFINE_INLINE(RowsTailHook) {   // main+0x2178c58, every category's tail (x
         hit(3, "rows_tail");
         // Only an armour window (category 4, the filler's jump table index, kept in w24 from its x2): the flag alone
         // let the rows reach a weapon window.
+        picker_win.store(0);
         if (!armour_rows.exchange(0) || ctx->W[24] != 4) return;
         uint64_t win = LD64(ctx->X[20] + 0x1f0);
         // [win+0x48] is the number of button rows the window's layout has (setButton caps the row with it).
@@ -672,9 +685,11 @@ HOOK_DEFINE_INLINE(RowsTailHook) {   // main+0x2178c58, every category's tail (x
 static uint64_t cmd_handler(uint64_t screen, uint32_t cmd) {
     hit(4, "cmd (item window command)");
     uint64_t win = LD64(screen + 0x1f0);
+    picker_win.store(0);
     if (cmd == CMD_REGISTER || cmd == CMD_MORE) {
         pick_page = cmd == CMD_MORE ? (pick_page + 1) % (SLOTS / PAGE) : 0;
         picker_fill(win);
+        picker_win.store(win);
         call(A->f_win_a, win, 0u);
         call(A->f_cursor, win, cmd == CMD_MORE ? static_cast<uint32_t>(PAGE) : 0u);   // cursor: More stays on More
         return 0;
@@ -774,6 +789,23 @@ static void strip_apply(uint64_t strip, uint32_t flag) {
     if (tile >= 1 && static_cast<int>(tile) <= strip_n) strip_equip.store(strip_slot[tile - 1]);
 }
 
+// B in the item window (main+0x2113530 on 1.4.3). The game disables the visible rows and clicks the one whose command is 0
+// (Cancel); the picker's rows are three sets and More, so nothing was clicked and the window stayed open with every
+// row off (soft-lock). For the picker the More row (row PAGE) carries command 0 into that click: the handler then
+// gets the game's Cancel and the window closes as usual.
+HOOK_DEFINE_INLINE(WindowCancelHook) {
+    static void Callback(exl::hook::InlineCtx *ctx) {
+        uint64_t win = ctx->X[19];
+        if (!win || win != picker_win.load() || LD32(win + 0x48) <= PAGE) return;
+        uint64_t rows = LD64(win + 0x50);
+        for (int r = 0; r <= PAGE; r++)
+            if (LD32(rows + r * 16) == 0) return;   // a Cancel row is there after all
+        if (LD32(rows + PAGE * 16) != CMD_MORE) return;
+        M<uint32_t>(rows + PAGE * 16) = 0;
+        picker_win.store(0);
+    }
+};
+
 static uint16_t label_text[64];
 static Msg label_msg;
 HOOK_DEFINE_INLINE(StripLabelHook) {   // on the `mov x4, xzr` before the name call (x19 the strip, x2 the name)
@@ -830,7 +862,8 @@ static bool site_ok(const Addrs &t, int i, uintptr_t off) {
 static bool extra_ok(const Addrs &t) {
     if (!t.screen_site) return true;
     return M<uint32_t>(G(t.screen_site)) == t.screen_expect && M<uint32_t>(G(t.f_tile)) == t.tile_entry_expect &&
-           (!t.label_tail || M<uint32_t>(G(t.label_tail)) == t.label_tail_expect);
+           (!t.label_tail || M<uint32_t>(G(t.label_tail)) == t.label_tail_expect) &&
+           (!t.cancel_site || M<uint32_t>(G(t.cancel_site)) == t.cancel_expect);
 }
 
 static const char *const site_name[17] = {"loop", "rows_frame", "rows", "rows_tail", "cmd", "strip_type", "strip_tile",
@@ -876,6 +909,7 @@ extern "C" void exl_main(void *, void *) {
     bl_to(A->rows_frame, reinterpret_cast<void *>(rows_frame));                         // the four-row frame
     RowsHook::InstallAtOffset(A->rows);
     RowsTailHook::InstallAtOffset(A->rows_tail);
+    if (A->cancel_site) WindowCancelHook::InstallAtOffset(A->cancel_site);
     bl_to(A->cmd, reinterpret_cast<void *>(cmd_handler));
     if (A->label_tail) StripLabelTailHook::InstallAtOffset(A->label_tail);
     if (A->screen_site) {
